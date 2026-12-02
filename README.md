@@ -10,6 +10,7 @@ Finding an NHS dentist is difficult and often opaque. This project makes public 
 - Shareable URLs preserve key state (`q`, filter mode, radius, overlay, map view).
 - Sidebar includes one-click "Use my location" and quick "Share" actions (copy link / copy summary).
 - Insight card surfaces nearest accepting adults/children distances for screenshot-friendly summaries.
+- Postcode searches show NHS dentist attendance for the resident's council area, using NHSBSA patient-location data.
 - Overlay guidance includes explicit England-only coverage warnings and interpretation notes.
 - Feedback links can open prefilled GitHub issues for incorrect practice information.
 
@@ -40,6 +41,13 @@ It refreshes local fetch artifacts in `data/raw/` (for example
 `practices.csv`, `availability.csv`, `population.csv`, and `imd.csv`), which
 are intentionally git-ignored to avoid commit churn. Seed fallback inputs are
 kept in `data/seed/`.
+
+Council attendance is a separate committed snapshot. To update it, download the
+[NHSBSA patient-location CSV](https://opendata.nhsbsa.net/dataset/dental-official-statistics/resource/626c970d-5016-437f-b02b-311645eca03a)
+and run `python3 scripts/build_patients_seen.py downloaded.csv YYYY-MM-DD` with
+the desired reporting end date. Counts and population estimates are summed
+across published age bands; groups with suppressed or missing values are omitted.
+Adults cover the previous 24 months and children the previous 12 months.
 
 ## Deploy To GitHub Pages
 

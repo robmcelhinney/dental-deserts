@@ -78,6 +78,8 @@ const statusEl = document.getElementById("status")
 const shareStatusEl = document.getElementById("share-status")
 const desertBannerEl = document.getElementById("desert-banner")
 const insightCardEl = document.getElementById("insight-card")
+const patientsSeenEl = document.getElementById("patients-seen")
+let patientsSeenRequest = 0
 const compareCardEl = document.getElementById("compare-card")
 const dataSnapshotEl = document.getElementById("data-snapshot")
 const resultsTitleEl = document.getElementById("results-title")
@@ -1988,6 +1990,7 @@ async function geocodePostcode(postcode) {
         msoaCode: (body.result.codes && body.result.codes.msoa) || null,
         lsoaCode: (body.result.codes && body.result.codes.lsoa) || null,
         country: body.result.country || null,
+        councilCode: body.result.codes?.admin_district || null,
     }
 }
 
@@ -2126,6 +2129,8 @@ function recomputeAndRenderResults() {
 
 function runSearchFromPoint(lat, lon, contextLabel, keepCurrentZoom = false) {
     markUserInteracted()
+    patientsSeenRequest++
+    patientsSeenEl.classList.add("is-empty")
     lastSearchPoint = { lat, lon }
     lastSearchContext = contextLabel
 
@@ -2158,6 +2163,8 @@ function runSearchFromPoint(lat, lon, contextLabel, keepCurrentZoom = false) {
 }
 
 function setSearchMode(nextMode, userInitiated = true) {
+    patientsSeenRequest++
+    patientsSeenEl.classList.add("is-empty")
     const modeChanged = searchMode !== nextMode
     if (userInitiated) {
         markUserInteracted()
@@ -2225,6 +2232,8 @@ function resetView() {
 
 async function runSearch() {
     markUserInteracted()
+    patientsSeenRequest++
+    patientsSeenEl.classList.add("is-empty")
     if (searchMode !== "radius") {
         return
     }
@@ -2241,7 +2250,7 @@ async function runSearch() {
     try {
         const looksPostcode = isLikelyUkPostcode(query)
         const normalizedPostcode = normalizePostcode(query)
-        const { lat, lon, msoa, msoaCode, country } = looksPostcode
+        const { lat, lon, msoa, msoaCode, country, councilCode } = looksPostcode
             ? await geocodePostcode(normalizedPostcode)
             : await geocodeAddress(query)
         forcedCompareAreaCode = null
@@ -2266,6 +2275,7 @@ async function runSearch() {
                 ? `Postcode ${normalizedPostcode}.`
                 : `Address ${query}.`,
         )
+        if (looksPostcode) showPatientsSeen(councilCode)
         if (typeof country === "string" && country.toLowerCase() === "wales") {
             const base = statusEl.textContent || ""
             const warning =
@@ -2285,6 +2295,25 @@ async function runSearch() {
         forcedCompareAreaCode = null
         forcedOutlineLsoaCode = null
         updateInsightCard()
+    }
+}
+
+async function showPatientsSeen(councilCode) {
+    const request = patientsSeenRequest
+    try {
+        const data = await (await fetchProcessed("patients_seen.json")).json()
+        if (request !== patientsSeenRequest) return
+        const council = data.councils[councilCode]
+        if (!council) return
+        const date = new Date(`${data.date}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
+        const metric = (label, values) => values
+            ? `<div class="patients-metric"><p>${label}</p><strong>${(100 * values.seen / values.population).toFixed(1)}%</strong><progress max="100" value="${100 * values.seen / values.population}" aria-label="${label}: ${(100 * values.seen / values.population).toFixed(1)} per cent"></progress><small>${values.seen.toLocaleString("en-GB")} of ${values.population.toLocaleString("en-GB")}</small></div>`
+            : `<div class="patients-metric"><p>${label}</p><small>Data unavailable</small></div>`
+        patientsSeenEl.innerHTML = `<p class="insight-title patients-council"></p><h2>Seen by an NHS dentist</h2><p>Share of residents seen in the periods ending ${date}.</p><div class="patients-metrics">${metric("Adults · previous 24 months", council.adult)}${metric("Children · previous 12 months", council.child)}</div><p class="patients-note">Figures cover the whole council area, not just this postcode. They show past visits, not which practices are accepting new patients now.</p><p class="patients-note"><a href="https://opendata.nhsbsa.net/dataset/dental-official-statistics/resource/626c970d-5016-437f-b02b-311645eca03a">NHSBSA dental statistics</a> · ONS population estimates</p>`
+        patientsSeenEl.querySelector(".patients-council").textContent = council.name
+        patientsSeenEl.classList.remove("is-empty")
+    } catch (err) {
+        console.warn("Council attendance data unavailable", err)
     }
 }
 

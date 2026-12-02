@@ -223,6 +223,14 @@ input[type="checkbox"] {
   background: #f9fafb;
 }
 
+#patients-seen h2 { margin: 0 0 8px; font-size: 1.2rem; }
+#patients-seen p { margin: 0 0 8px; font-size: 0.85rem; }
+.patients-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 12px 0; }
+.patients-metric { padding: 10px; border-radius: 8px; background: #edf1f6; }
+.patients-metric strong { display: block; font-size: 1.5rem; }
+.patients-metric progress { display: block; width: 100%; height: 8px; margin: 8px 0; accent-color: #404e91; }
+.patients-metric small, #patients-seen .patients-note { color: #4b5568; font-size: 0.75rem; }
+
 .insight-title {
   margin: 0 0 6px;
   font-size: 0.78rem;
