@@ -10,7 +10,7 @@ Finding an NHS dentist is difficult and often opaque. This project makes public 
 - Shareable URLs preserve key state (`q`, filter mode, radius, overlay, map view).
 - Sidebar includes one-click "Use my location" and quick "Share" actions (copy link / copy summary).
 - Insight card surfaces nearest accepting adults/children distances for screenshot-friendly summaries.
-- Postcode searches show NHS dentist attendance for the resident's council area, using NHSBSA patient-location data.
+- The map centre, searches and current location show NHS dentist attendance for the council area, using NHSBSA patient-location data. Coordinate lookups use the nearest postcode within 100 metres, which can differ near council boundaries.
 - Overlay guidance includes explicit England-only coverage warnings and interpretation notes.
 - Feedback links can open prefilled GitHub issues for incorrect practice information.
 

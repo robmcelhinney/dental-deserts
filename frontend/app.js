@@ -80,6 +80,7 @@ const desertBannerEl = document.getElementById("desert-banner")
 const insightCardEl = document.getElementById("insight-card")
 const patientsSeenEl = document.getElementById("patients-seen")
 let patientsSeenRequest = 0
+let patientsSeenTimer = null
 const compareCardEl = document.getElementById("compare-card")
 const dataSnapshotEl = document.getElementById("data-snapshot")
 const resultsTitleEl = document.getElementById("results-title")
@@ -2127,7 +2128,7 @@ function recomputeAndRenderResults() {
     updateUrlState()
 }
 
-function runSearchFromPoint(lat, lon, contextLabel, keepCurrentZoom = false) {
+function runSearchFromPoint(lat, lon, contextLabel, keepCurrentZoom = false, councilCode = null) {
     markUserInteracted()
     patientsSeenRequest++
     patientsSeenEl.classList.add("is-empty")
@@ -2160,6 +2161,7 @@ function runSearchFromPoint(lat, lon, contextLabel, keepCurrentZoom = false) {
     updateRadiusCircle()
     updateInsightCard()
     updateUrlState()
+    schedulePatientsSeen(lat, lon, councilCode)
 }
 
 function setSearchMode(nextMode, userInitiated = true) {
@@ -2193,6 +2195,8 @@ function setSearchMode(nextMode, userInitiated = true) {
         statusEl.classList.remove("is-empty")
         if (userInitiated || hasUserInteracted) {
             recomputeAndRenderResults()
+            const center = map.getCenter()
+            schedulePatientsSeen(center.lat, center.lng)
         }
     } else {
         if (modeChanged) {
@@ -2274,8 +2278,9 @@ async function runSearch() {
             looksPostcode
                 ? `Postcode ${normalizedPostcode}.`
                 : `Address ${query}.`,
+            false,
+            councilCode,
         )
-        if (looksPostcode) showPatientsSeen(councilCode)
         if (typeof country === "string" && country.toLowerCase() === "wales") {
             const base = statusEl.textContent || ""
             const warning =
@@ -2298,21 +2303,38 @@ async function runSearch() {
     }
 }
 
-async function showPatientsSeen(councilCode) {
-    const request = patientsSeenRequest
+function schedulePatientsSeen(lat, lon, councilCode = null) {
+    const request = ++patientsSeenRequest
+    clearTimeout(patientsSeenTimer)
+    patientsSeenEl.classList.remove("is-empty")
+    patientsSeenEl.textContent = "Looking up NHS dental attendance…"
+    patientsSeenTimer = setTimeout(() => showPatientsSeen(lat, lon, councilCode, request), councilCode ? 0 : 800)
+}
+
+async function showPatientsSeen(lat, lon, councilCode, request) {
     try {
+        const approximate = !councilCode
+        if (approximate) {
+            // shortcut: nearest postcode can cross a council boundary, use council polygons when available.
+            const response = await fetch(`https://api.postcodes.io/postcodes?lon=${encodeURIComponent(lon)}&lat=${encodeURIComponent(lat)}&limit=1&radius=100`)
+            if (!response.ok) throw new Error("Location lookup failed")
+            const result = await response.json()
+            councilCode = result.result?.[0]?.codes?.admin_district
+        }
         const data = await (await fetchProcessed("patients_seen.json")).json()
         if (request !== patientsSeenRequest) return
         const council = data.councils[councilCode]
-        if (!council) return
+        if (!council) throw new Error("No council data for this location")
         const date = new Date(`${data.date}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
         const metric = (label, values) => values
             ? `<div class="patients-metric"><p>${label}</p><strong>${(100 * values.seen / values.population).toFixed(1)}%</strong><progress max="100" value="${100 * values.seen / values.population}" aria-label="${label}: ${(100 * values.seen / values.population).toFixed(1)} per cent"></progress><small>${values.seen.toLocaleString("en-GB")} of ${values.population.toLocaleString("en-GB")}</small></div>`
             : `<div class="patients-metric"><p>${label}</p><small>Data unavailable</small></div>`
-        patientsSeenEl.innerHTML = `<p class="insight-title patients-council"></p><h2>Seen by an NHS dentist</h2><p>Share of residents seen in the periods ending ${date}.</p><div class="patients-metrics">${metric("Adults · previous 24 months", council.adult)}${metric("Children · previous 12 months", council.child)}</div><p class="patients-note">Figures cover the whole council area, not just this postcode. They show past visits, not which practices are accepting new patients now.</p><p class="patients-note"><a href="https://opendata.nhsbsa.net/dataset/dental-official-statistics/resource/626c970d-5016-437f-b02b-311645eca03a">NHSBSA dental statistics</a> · ONS population estimates</p>`
-        patientsSeenEl.querySelector(".patients-council").textContent = council.name
+        patientsSeenEl.innerHTML = `<h2 class="patients-council"></h2><p>Share of residents seen in the periods ending ${date}.</p><div class="patients-metrics">${metric("Adults · previous 24 months", council.adult)}${metric("Children · previous 12 months", council.child)}</div><p class="patients-note">Figures cover the whole council area. They show past visits, not which practices are accepting new patients now.${approximate ? " Council is based on the nearest postcode and may be wrong near a boundary." : ""}</p><p class="patients-note"><a href="https://opendata.nhsbsa.net/dataset/dental-official-statistics/resource/626c970d-5016-437f-b02b-311645eca03a">NHSBSA dental statistics</a> · ONS population estimates</p>`
+        patientsSeenEl.querySelector(".patients-council").textContent = `NHS dental attendance in ${council.name}`
         patientsSeenEl.classList.remove("is-empty")
     } catch (err) {
+        if (request !== patientsSeenRequest) return
+        patientsSeenEl.textContent = "NHS dental attendance is unavailable for this location."
         console.warn("Council attendance data unavailable", err)
     }
 }
@@ -2472,6 +2494,8 @@ map.on("moveend", () => {
     }
     if (searchMode === "viewport") {
         recomputeAndRenderResults()
+        const center = map.getCenter()
+        schedulePatientsSeen(center.lat, center.lng)
     }
     updateCoverageBanner()
     if (areaOverlayCheckbox.checked && areaDataLoaded) {
