@@ -10,6 +10,7 @@ Finding an NHS dentist is difficult and often opaque. This project makes public 
 - Shareable URLs preserve key state (`q`, filter mode, radius, overlay, map view).
 - Sidebar includes one-click "Use my location" and quick "Share" actions (copy link / copy summary).
 - Insight card surfaces nearest accepting adults/children distances for screenshot-friendly summaries.
+- The map centre, searches and current location show NHS dentist attendance for the council area, using NHSBSA patient-location data and ONS council boundaries.
 - Overlay guidance includes explicit England-only coverage warnings and interpretation notes.
 - Feedback links can open prefilled GitHub issues for incorrect practice information.
 
@@ -40,6 +41,22 @@ It refreshes local fetch artifacts in `data/raw/` (for example
 `practices.csv`, `availability.csv`, `population.csv`, and `imd.csv`), which
 are intentionally git-ignored to avoid commit churn. Seed fallback inputs are
 kept in `data/seed/`.
+
+Council attendance is a separate committed snapshot. The scheduled workflow
+checks the [NHSBSA dental statistics release](https://opendata.nhsbsa.net/dataset/dental-official-statistics)
+for a changed patient-location file and refreshes it independently of the
+practice API. Run `make fetch-patients-seen` to check manually. The download is
+approximately 800 MB when the source changes. The refresh uses the latest
+reporting date and retains the previous snapshot if validation fails. If council
+codes change, the boundaries must be updated before the refresh can succeed.
+Counts and population estimates are summed
+across published age bands; groups with suppressed or missing values are omitted.
+Adults cover the previous 24 months and children the previous 12 months.
+
+The council lookup uses [ONS May 2026 generalised (20m) boundaries](https://ckan.publishing.service.gov.uk/dataset/local-authority-districts-may-2026-boundaries-uk-bgc),
+clipped to the coastline. To rebuild the English subset, download the
+[EPSG:4326 GeoJSON](https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Local_Authority_Districts_May_2026_Boundaries_UK_BGC/FeatureServer/0/query?where=1%3D1&outFields=LAD26CD&outSR=4326&f=geojson)
+and run `python3 scripts/build_council_boundaries.py downloaded.geojson`.
 
 ## Deploy To GitHub Pages
 

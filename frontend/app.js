@@ -31,7 +31,7 @@ function dataUrlFallback(path) {
     return new URL(`../data/processed/${path}`, APP_BASE_URL).toString()
 }
 
-async function fetchProcessed(path) {
+async function fetchProcessed(path, cache = "no-store") {
     const primary = dataUrl(path)
     const fallback = dataUrlFallback(path)
     const tried = []
@@ -40,7 +40,7 @@ async function fetchProcessed(path) {
             continue
         }
         tried.push(url)
-        const resp = await fetch(url, { cache: "no-store" })
+        const resp = await fetch(url, { cache })
         if (resp.ok) {
             return resp
         }
@@ -78,6 +78,11 @@ const statusEl = document.getElementById("status")
 const shareStatusEl = document.getElementById("share-status")
 const desertBannerEl = document.getElementById("desert-banner")
 const insightCardEl = document.getElementById("insight-card")
+const patientsSeenEl = document.getElementById("patients-seen")
+let patientsSeenRequest = 0
+let patientsSeenDataPromise = null
+let councilBoundariesPromise = null
+let searchRequest = 0
 const compareCardEl = document.getElementById("compare-card")
 const dataSnapshotEl = document.getElementById("data-snapshot")
 const resultsTitleEl = document.getElementById("results-title")
@@ -1988,6 +1993,7 @@ async function geocodePostcode(postcode) {
         msoaCode: (body.result.codes && body.result.codes.msoa) || null,
         lsoaCode: (body.result.codes && body.result.codes.lsoa) || null,
         country: body.result.country || null,
+        councilCode: body.result.codes?.admin_district || null,
     }
 }
 
@@ -2124,8 +2130,10 @@ function recomputeAndRenderResults() {
     updateUrlState()
 }
 
-function runSearchFromPoint(lat, lon, contextLabel, keepCurrentZoom = false) {
+function runSearchFromPoint(lat, lon, contextLabel, keepCurrentZoom = false, councilCode = null) {
     markUserInteracted()
+    patientsSeenRequest++
+    patientsSeenEl.classList.add("is-empty")
     lastSearchPoint = { lat, lon }
     lastSearchContext = contextLabel
 
@@ -2155,9 +2163,13 @@ function runSearchFromPoint(lat, lon, contextLabel, keepCurrentZoom = false) {
     updateRadiusCircle()
     updateInsightCard()
     updateUrlState()
+    schedulePatientsSeen(lat, lon, councilCode)
 }
 
 function setSearchMode(nextMode, userInitiated = true) {
+    searchRequest++
+    patientsSeenRequest++
+    patientsSeenEl.classList.add("is-empty")
     const modeChanged = searchMode !== nextMode
     if (userInitiated) {
         markUserInteracted()
@@ -2186,6 +2198,8 @@ function setSearchMode(nextMode, userInitiated = true) {
         statusEl.classList.remove("is-empty")
         if (userInitiated || hasUserInteracted) {
             recomputeAndRenderResults()
+            const center = map.getCenter()
+            schedulePatientsSeen(center.lat, center.lng)
         }
     } else {
         if (modeChanged) {
@@ -2201,6 +2215,7 @@ function setSearchMode(nextMode, userInitiated = true) {
 }
 
 function resetView() {
+    searchRequest++
     markUserInteracted()
     forcedCompareAreaCode = null
     forcedOutlineLsoaCode = null
@@ -2224,7 +2239,10 @@ function resetView() {
 }
 
 async function runSearch() {
+    const request = ++searchRequest
     markUserInteracted()
+    patientsSeenRequest++
+    patientsSeenEl.classList.add("is-empty")
     if (searchMode !== "radius") {
         return
     }
@@ -2241,9 +2259,10 @@ async function runSearch() {
     try {
         const looksPostcode = isLikelyUkPostcode(query)
         const normalizedPostcode = normalizePostcode(query)
-        const { lat, lon, msoa, msoaCode, country } = looksPostcode
+        const { lat, lon, msoa, msoaCode, country, councilCode } = looksPostcode
             ? await geocodePostcode(normalizedPostcode)
             : await geocodeAddress(query)
+        if (request !== searchRequest || searchMode !== "radius") return
         forcedCompareAreaCode = null
         forcedOutlineLsoaCode = null
         if (msoaCode) {
@@ -2265,6 +2284,8 @@ async function runSearch() {
             looksPostcode
                 ? `Postcode ${normalizedPostcode}.`
                 : `Address ${query}.`,
+            false,
+            councilCode,
         )
         if (typeof country === "string" && country.toLowerCase() === "wales") {
             const base = statusEl.textContent || ""
@@ -2274,6 +2295,7 @@ async function runSearch() {
             statusEl.classList.remove("is-empty")
         }
     } catch (err) {
+        if (request !== searchRequest) return
         statusEl.textContent =
             err instanceof Error ? err.message : "Search failed."
         statusEl.classList.remove("is-empty")
@@ -2285,6 +2307,58 @@ async function runSearch() {
         forcedCompareAreaCode = null
         forcedOutlineLsoaCode = null
         updateInsightCard()
+    }
+}
+
+function schedulePatientsSeen(lat, lon, councilCode = null) {
+    const request = ++patientsSeenRequest
+    patientsSeenEl.classList.remove("is-empty")
+    patientsSeenEl.textContent = "Looking up NHS dental attendance…"
+    showPatientsSeen(lat, lon, councilCode, request)
+}
+
+function loadPatientsSeenData() {
+    if (!patientsSeenDataPromise) {
+        patientsSeenDataPromise = fetchProcessed("patients_seen.json", "default").then((response) => response.json()).catch((error) => {
+            patientsSeenDataPromise = null
+            throw error
+        })
+    }
+    return patientsSeenDataPromise
+}
+
+async function showPatientsSeen(lat, lon, councilCode, request) {
+    try {
+        const data = await loadPatientsSeenData()
+        if (request !== patientsSeenRequest) return
+        if (!councilCode) {
+            if (!councilBoundariesPromise) {
+                councilBoundariesPromise = fetchProcessed("council_boundaries.geojson", "default")
+                    .then((response) => response.json())
+                    .then((data) => data.features.map((feature) => ({ feature, bounds: featureBoundsFromGeometry(feature.geometry) })))
+                    .catch((error) => { councilBoundariesPromise = null; throw error })
+            }
+            const boundaries = await councilBoundariesPromise
+            if (request !== patientsSeenRequest) return
+            const match = boundaries.find(({ feature, bounds }) => bounds &&
+                lon >= bounds.minLon && lon <= bounds.maxLon &&
+                lat >= bounds.minLat && lat <= bounds.maxLat &&
+                featureContainsPoint(feature, lat, lon))
+            councilCode = match?.feature.properties.code
+        }
+        const council = data.councils[councilCode]
+        if (!council) throw new Error("No council data for this location")
+        const date = new Date(`${data.date}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
+        const metric = (label, values) => values
+            ? `<div class="patients-metric"><p>${label}</p><strong>${(100 * values.seen / values.population).toFixed(1)}%</strong><progress max="100" value="${100 * values.seen / values.population}" aria-label="${label}: ${(100 * values.seen / values.population).toFixed(1)} per cent"></progress><small>${values.seen.toLocaleString("en-GB")} of ${values.population.toLocaleString("en-GB")}</small></div>`
+            : `<div class="patients-metric"><p>${label}</p><small>Data unavailable</small></div>`
+        patientsSeenEl.innerHTML = `<h2 class="patients-council"></h2><p>Share of residents seen in the periods ending ${date}.</p><div class="patients-metrics">${metric("Adults · previous 24 months", council.adult)}${metric("Children · previous 12 months", council.child)}</div><p class="patients-note">Figures cover the whole council area. They show past visits, not which practices are accepting new patients now.</p><p class="patients-note"><a href="https://opendata.nhsbsa.net/dataset/dental-official-statistics">NHSBSA dental statistics</a> · ONS population estimates</p>`
+        patientsSeenEl.querySelector(".patients-council").textContent = `NHS dental attendance in ${council.name}`
+        patientsSeenEl.classList.remove("is-empty")
+    } catch (err) {
+        if (request !== patientsSeenRequest) return
+        patientsSeenEl.textContent = "NHS dental attendance is unavailable for this location."
+        console.warn("Council attendance data unavailable", err)
     }
 }
 
@@ -2315,6 +2389,7 @@ function copySummary() {
 }
 
 function useCurrentLocation() {
+    searchRequest++
     markUserInteracted()
     if (!navigator.geolocation) {
         showShareStatus("Geolocation is not supported in this browser.")
@@ -2443,6 +2518,8 @@ map.on("moveend", () => {
     }
     if (searchMode === "viewport") {
         recomputeAndRenderResults()
+        const center = map.getCenter()
+        schedulePatientsSeen(center.lat, center.lng)
     }
     updateCoverageBanner()
     if (areaOverlayCheckbox.checked && areaDataLoaded) {
