@@ -94,8 +94,18 @@ jobs:
                     echo "NHS refresh succeeded; deploying refreshed data/processed snapshot."
                   fi
 
+            - name: Refresh council attendance (best effort)
+              id: attendance
+              if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+              run: |
+                  if python3 scripts/fetch_patients_seen.py; then
+                    echo "refreshed=true" >> "${GITHUB_OUTPUT}"
+                  else
+                    echo "::warning::NHSBSA attendance refresh failed; retaining the committed snapshot."
+                  fi
+
             - name: Persist verified data snapshot
-              if: steps.refresh.outputs.refreshed == 'true'
+              if: steps.refresh.outputs.refreshed == 'true' || steps.attendance.outputs.refreshed == 'true'
               run: |
                   set -euo pipefail
                   git config user.name "github-actions[bot]"
@@ -111,6 +121,8 @@ jobs:
                   test -f data/processed/areas.geojson
                   test -f data/processed/area_metrics.json
                   test -f data/processed/qa_report.json
+                  test -f data/processed/patients_seen.json
+                  test -f data/processed/council_boundaries.geojson
                   echo "Using data/processed snapshot for deploy."
 
             - name: Prepare Pages artifact

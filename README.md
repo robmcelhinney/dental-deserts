@@ -42,10 +42,14 @@ It refreshes local fetch artifacts in `data/raw/` (for example
 are intentionally git-ignored to avoid commit churn. Seed fallback inputs are
 kept in `data/seed/`.
 
-Council attendance is a separate committed snapshot. To update it, download the
-[NHSBSA patient-location CSV](https://opendata.nhsbsa.net/dataset/dental-official-statistics/resource/626c970d-5016-437f-b02b-311645eca03a)
-and run `python3 scripts/build_patients_seen.py downloaded.csv YYYY-MM-DD` with
-the desired reporting end date. Counts and population estimates are summed
+Council attendance is a separate committed snapshot. The scheduled workflow
+checks the [NHSBSA dental statistics release](https://opendata.nhsbsa.net/dataset/dental-official-statistics)
+for a changed patient-location file and refreshes it independently of the
+practice API. Run `make fetch-patients-seen` to check manually. The download is
+approximately 800 MB when the source changes. The refresh uses the latest
+reporting date and retains the previous snapshot if validation fails. If council
+codes change, the boundaries must be updated before the refresh can succeed.
+Counts and population estimates are summed
 across published age bands; groups with suppressed or missing values are omitted.
 Adults cover the previous 24 months and children the previous 12 months.
 
