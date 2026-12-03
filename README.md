@@ -10,7 +10,7 @@ Finding an NHS dentist is difficult and often opaque. This project makes public 
 - Shareable URLs preserve key state (`q`, filter mode, radius, overlay, map view).
 - Sidebar includes one-click "Use my location" and quick "Share" actions (copy link / copy summary).
 - Insight card surfaces nearest accepting adults/children distances for screenshot-friendly summaries.
-- The map centre, searches and current location show NHS dentist attendance for the council area, using NHSBSA patient-location data. Coordinate lookups use the nearest postcode within 100 metres, which can differ near council boundaries.
+- The map centre, searches and current location show NHS dentist attendance for the council area, using NHSBSA patient-location data and ONS council boundaries.
 - Overlay guidance includes explicit England-only coverage warnings and interpretation notes.
 - Feedback links can open prefilled GitHub issues for incorrect practice information.
 
@@ -48,6 +48,11 @@ and run `python3 scripts/build_patients_seen.py downloaded.csv YYYY-MM-DD` with
 the desired reporting end date. Counts and population estimates are summed
 across published age bands; groups with suppressed or missing values are omitted.
 Adults cover the previous 24 months and children the previous 12 months.
+
+The council lookup uses [ONS May 2026 generalised (20m) boundaries](https://ckan.publishing.service.gov.uk/dataset/local-authority-districts-may-2026-boundaries-uk-bgc),
+clipped to the coastline. To rebuild the English subset, download the
+[EPSG:4326 GeoJSON](https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Local_Authority_Districts_May_2026_Boundaries_UK_BGC/FeatureServer/0/query?where=1%3D1&outFields=LAD26CD&outSR=4326&f=geojson)
+and run `python3 scripts/build_council_boundaries.py downloaded.geojson`.
 
 ## Deploy To GitHub Pages
 

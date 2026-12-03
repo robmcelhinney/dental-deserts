@@ -80,7 +80,7 @@ const desertBannerEl = document.getElementById("desert-banner")
 const insightCardEl = document.getElementById("insight-card")
 const patientsSeenEl = document.getElementById("patients-seen")
 let patientsSeenRequest = 0
-let patientsSeenTimer = null
+let patientsSeenDataPromise = null
 const compareCardEl = document.getElementById("compare-card")
 const dataSnapshotEl = document.getElementById("data-snapshot")
 const resultsTitleEl = document.getElementById("results-title")
@@ -2305,31 +2305,48 @@ async function runSearch() {
 
 function schedulePatientsSeen(lat, lon, councilCode = null) {
     const request = ++patientsSeenRequest
-    clearTimeout(patientsSeenTimer)
     patientsSeenEl.classList.remove("is-empty")
     patientsSeenEl.textContent = "Looking up NHS dental attendance…"
-    patientsSeenTimer = setTimeout(() => showPatientsSeen(lat, lon, councilCode, request), councilCode ? 0 : 800)
+    showPatientsSeen(lat, lon, councilCode, request)
+}
+
+function loadPatientsSeenData() {
+    if (!patientsSeenDataPromise) {
+        patientsSeenDataPromise = Promise.all([
+            fetchProcessed("patients_seen.json").then((response) => response.json()),
+            fetchProcessed("council_boundaries.geojson").then((response) => response.json()),
+        ]).then(([data, boundaries]) => ({
+            data,
+            boundaries: boundaries.features.map((feature) => ({
+                feature,
+                bounds: featureBoundsFromGeometry(feature.geometry),
+            })),
+        })).catch((error) => {
+            patientsSeenDataPromise = null
+            throw error
+        })
+    }
+    return patientsSeenDataPromise
 }
 
 async function showPatientsSeen(lat, lon, councilCode, request) {
     try {
-        const approximate = !councilCode
-        if (approximate) {
-            // shortcut: nearest postcode can cross a council boundary, use council polygons when available.
-            const response = await fetch(`https://api.postcodes.io/postcodes?lon=${encodeURIComponent(lon)}&lat=${encodeURIComponent(lat)}&limit=1&radius=100`)
-            if (!response.ok) throw new Error("Location lookup failed")
-            const result = await response.json()
-            councilCode = result.result?.[0]?.codes?.admin_district
-        }
-        const data = await (await fetchProcessed("patients_seen.json")).json()
+        const { data, boundaries } = await loadPatientsSeenData()
         if (request !== patientsSeenRequest) return
+        if (!councilCode) {
+            const match = boundaries.find(({ feature, bounds }) => bounds &&
+                lon >= bounds.minLon && lon <= bounds.maxLon &&
+                lat >= bounds.minLat && lat <= bounds.maxLat &&
+                featureContainsPoint(feature, lat, lon))
+            councilCode = match?.feature.properties.code
+        }
         const council = data.councils[councilCode]
         if (!council) throw new Error("No council data for this location")
         const date = new Date(`${data.date}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
         const metric = (label, values) => values
             ? `<div class="patients-metric"><p>${label}</p><strong>${(100 * values.seen / values.population).toFixed(1)}%</strong><progress max="100" value="${100 * values.seen / values.population}" aria-label="${label}: ${(100 * values.seen / values.population).toFixed(1)} per cent"></progress><small>${values.seen.toLocaleString("en-GB")} of ${values.population.toLocaleString("en-GB")}</small></div>`
             : `<div class="patients-metric"><p>${label}</p><small>Data unavailable</small></div>`
-        patientsSeenEl.innerHTML = `<h2 class="patients-council"></h2><p>Share of residents seen in the periods ending ${date}.</p><div class="patients-metrics">${metric("Adults · previous 24 months", council.adult)}${metric("Children · previous 12 months", council.child)}</div><p class="patients-note">Figures cover the whole council area. They show past visits, not which practices are accepting new patients now.${approximate ? " Council is based on the nearest postcode and may be wrong near a boundary." : ""}</p><p class="patients-note"><a href="https://opendata.nhsbsa.net/dataset/dental-official-statistics/resource/626c970d-5016-437f-b02b-311645eca03a">NHSBSA dental statistics</a> · ONS population estimates</p>`
+        patientsSeenEl.innerHTML = `<h2 class="patients-council"></h2><p>Share of residents seen in the periods ending ${date}.</p><div class="patients-metrics">${metric("Adults · previous 24 months", council.adult)}${metric("Children · previous 12 months", council.child)}</div><p class="patients-note">Figures cover the whole council area. They show past visits, not which practices are accepting new patients now.</p><p class="patients-note"><a href="https://opendata.nhsbsa.net/dataset/dental-official-statistics/resource/626c970d-5016-437f-b02b-311645eca03a">NHSBSA dental statistics</a> · ONS population estimates</p>`
         patientsSeenEl.querySelector(".patients-council").textContent = `NHS dental attendance in ${council.name}`
         patientsSeenEl.classList.remove("is-empty")
     } catch (err) {
@@ -2508,6 +2525,7 @@ map.on("moveend", () => {
     initMobileControls()
     restoreUiPreferences()
     parseStartupQuery()
+    loadPatientsSeenData().catch((error) => console.warn("Council attendance data unavailable", error))
     await Promise.all([loadPractices(), loadSnapshotDate()])
     loadMoreButton.style.display = "none"
     statusEl.classList.add("is-empty")
