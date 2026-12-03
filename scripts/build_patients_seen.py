@@ -26,13 +26,14 @@ def build(rows, date=None):
         expected = {str(n) for n in range(18)} if kind == 'Child' else {'18-64', '65-74', '75-84', '85+'} if kind == 'Adult' else set()
         if not expected or {r['AGE_BAND'] for r in records} != expected or len(records) != len(expected):
             continue
+        councils.setdefault(code, {'name': name})
         if any(not r['PATIENTS_SEEN'].isdigit() or not r['POPULATION'].isdigit() for r in records):
             continue
         seen = sum(int(r['PATIENTS_SEEN']) for r in records)
         population = sum(int(r['POPULATION']) for r in records)
         if population:
             councils.setdefault(code, {'name': name})[kind.lower()] = {'seen': seen, 'population': population}
-    if not councils:
+    if not any('adult' in council or 'child' in council for council in councils.values()):
         raise ValueError('No complete local authority records found')
     return {'date': latest, 'councils': councils}
 

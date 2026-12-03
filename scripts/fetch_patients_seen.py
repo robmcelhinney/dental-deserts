@@ -33,9 +33,6 @@ def validate(snapshot, previous, boundary_codes):
         raise ValueError('NHSBSA reporting date is older than the current snapshot')
     if set(snapshot['councils']) != boundary_codes:
         raise ValueError('Council coverage changed; update boundaries or review the NHSBSA data')
-    for code, council in previous['councils'].items():
-        if not {'adult', 'child'}.intersection(council).issubset(snapshot['councils'][code]):
-            raise ValueError(f'Attendance data is missing for {code}')
 
 
 def main():

@@ -38,6 +38,8 @@ class PatientsSeenTest(unittest.TestCase):
         self.assertEqual(snapshot['date'], '2026-09-30')
         self.assertEqual(snapshot['councils']['E09000022']['adult']['seen'], 44)
         validate(snapshot, snapshot, {'E09000022'})
+        suppressed = {'date': snapshot['date'], 'councils': {'E09000022': {'name': 'Lambeth'}}}
+        validate(suppressed, snapshot, {'E09000022'})
         with self.assertRaises(ValueError):
             validate(snapshot, {'date': '2026-12-31', 'councils': {}}, {'E09000022'})
         with self.assertRaises(ValueError):

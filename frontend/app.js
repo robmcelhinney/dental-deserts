@@ -31,7 +31,7 @@ function dataUrlFallback(path) {
     return new URL(`../data/processed/${path}`, APP_BASE_URL).toString()
 }
 
-async function fetchProcessed(path) {
+async function fetchProcessed(path, cache = "no-store") {
     const primary = dataUrl(path)
     const fallback = dataUrlFallback(path)
     const tried = []
@@ -40,7 +40,7 @@ async function fetchProcessed(path) {
             continue
         }
         tried.push(url)
-        const resp = await fetch(url, { cache: "no-store" })
+        const resp = await fetch(url, { cache })
         if (resp.ok) {
             return resp
         }
@@ -81,6 +81,8 @@ const insightCardEl = document.getElementById("insight-card")
 const patientsSeenEl = document.getElementById("patients-seen")
 let patientsSeenRequest = 0
 let patientsSeenDataPromise = null
+let councilBoundariesPromise = null
+let searchRequest = 0
 const compareCardEl = document.getElementById("compare-card")
 const dataSnapshotEl = document.getElementById("data-snapshot")
 const resultsTitleEl = document.getElementById("results-title")
@@ -2165,6 +2167,7 @@ function runSearchFromPoint(lat, lon, contextLabel, keepCurrentZoom = false, cou
 }
 
 function setSearchMode(nextMode, userInitiated = true) {
+    searchRequest++
     patientsSeenRequest++
     patientsSeenEl.classList.add("is-empty")
     const modeChanged = searchMode !== nextMode
@@ -2212,6 +2215,7 @@ function setSearchMode(nextMode, userInitiated = true) {
 }
 
 function resetView() {
+    searchRequest++
     markUserInteracted()
     forcedCompareAreaCode = null
     forcedOutlineLsoaCode = null
@@ -2235,6 +2239,7 @@ function resetView() {
 }
 
 async function runSearch() {
+    const request = ++searchRequest
     markUserInteracted()
     patientsSeenRequest++
     patientsSeenEl.classList.add("is-empty")
@@ -2257,6 +2262,7 @@ async function runSearch() {
         const { lat, lon, msoa, msoaCode, country, councilCode } = looksPostcode
             ? await geocodePostcode(normalizedPostcode)
             : await geocodeAddress(query)
+        if (request !== searchRequest || searchMode !== "radius") return
         forcedCompareAreaCode = null
         forcedOutlineLsoaCode = null
         if (msoaCode) {
@@ -2289,6 +2295,7 @@ async function runSearch() {
             statusEl.classList.remove("is-empty")
         }
     } catch (err) {
+        if (request !== searchRequest) return
         statusEl.textContent =
             err instanceof Error ? err.message : "Search failed."
         statusEl.classList.remove("is-empty")
@@ -2312,16 +2319,7 @@ function schedulePatientsSeen(lat, lon, councilCode = null) {
 
 function loadPatientsSeenData() {
     if (!patientsSeenDataPromise) {
-        patientsSeenDataPromise = Promise.all([
-            fetchProcessed("patients_seen.json").then((response) => response.json()),
-            fetchProcessed("council_boundaries.geojson").then((response) => response.json()),
-        ]).then(([data, boundaries]) => ({
-            data,
-            boundaries: boundaries.features.map((feature) => ({
-                feature,
-                bounds: featureBoundsFromGeometry(feature.geometry),
-            })),
-        })).catch((error) => {
+        patientsSeenDataPromise = fetchProcessed("patients_seen.json", "default").then((response) => response.json()).catch((error) => {
             patientsSeenDataPromise = null
             throw error
         })
@@ -2331,9 +2329,17 @@ function loadPatientsSeenData() {
 
 async function showPatientsSeen(lat, lon, councilCode, request) {
     try {
-        const { data, boundaries } = await loadPatientsSeenData()
+        const data = await loadPatientsSeenData()
         if (request !== patientsSeenRequest) return
         if (!councilCode) {
+            if (!councilBoundariesPromise) {
+                councilBoundariesPromise = fetchProcessed("council_boundaries.geojson", "default")
+                    .then((response) => response.json())
+                    .then((data) => data.features.map((feature) => ({ feature, bounds: featureBoundsFromGeometry(feature.geometry) })))
+                    .catch((error) => { councilBoundariesPromise = null; throw error })
+            }
+            const boundaries = await councilBoundariesPromise
+            if (request !== patientsSeenRequest) return
             const match = boundaries.find(({ feature, bounds }) => bounds &&
                 lon >= bounds.minLon && lon <= bounds.maxLon &&
                 lat >= bounds.minLat && lat <= bounds.maxLat &&
@@ -2383,6 +2389,7 @@ function copySummary() {
 }
 
 function useCurrentLocation() {
+    searchRequest++
     markUserInteracted()
     if (!navigator.geolocation) {
         showShareStatus("Geolocation is not supported in this browser.")
@@ -2525,7 +2532,6 @@ map.on("moveend", () => {
     initMobileControls()
     restoreUiPreferences()
     parseStartupQuery()
-    loadPatientsSeenData().catch((error) => console.warn("Council attendance data unavailable", error))
     await Promise.all([loadPractices(), loadSnapshotDate()])
     loadMoreButton.style.display = "none"
     statusEl.classList.add("is-empty")

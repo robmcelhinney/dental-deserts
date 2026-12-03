@@ -8,7 +8,7 @@ const heading = { textContent: '' }
 const card = { textContent: '', innerHTML: '', classList: { remove() {} }, querySelector: () => heading }
 let fetches = 0
 const context = vm.createContext({
-    patientsSeenEl: card, patientsSeenRequest: 1, patientsSeenDataPromise: null,
+    patientsSeenEl: card, patientsSeenRequest: 1, patientsSeenDataPromise: null, councilBoundariesPromise: null,
     console, Date,
     fetchProcessed: async (path) => {
         fetches++
@@ -20,6 +20,8 @@ vm.runInContext(section('function featureBoundsFromGeometry(', 'function boundsI
 vm.runInContext(section('function schedulePatientsSeen(', 'function copyTextToClipboard('), context)
 
 ;(async () => {
+    await context.showPatientsSeen(51.46, -0.12, 'E09000022', 1)
+    assert.equal(fetches, 1, 'postcode lookup should not load boundaries')
     await context.showPatientsSeen(51.46, -0.12, null, 1)
     assert.equal(heading.textContent, 'NHS dental attendance in Lambeth')
     assert.match(card.innerHTML, /38\.9%/)
@@ -31,4 +33,22 @@ vm.runInContext(section('function schedulePatientsSeen(', 'function copyTextToCl
     card.textContent = 'newer result'
     await context.showPatientsSeen(51.46, -0.12, null, 0)
     assert.equal(card.textContent, 'newer result')
+    let finish
+    let applied = false
+    const search = vm.createContext({
+        searchRequest: 0, patientsSeenRequest: 0, searchMode: 'radius',
+        patientsSeenEl: { classList: { add() {} } }, statusEl: {},
+        markUserInteracted() {}, postcodeInput: { value: 'SW2 1RW' },
+        normalizeQuery: (value) => value, normalizePostcode: (value) => value,
+        isLikelyUkPostcode: () => true,
+        geocodePostcode: () => new Promise((resolve) => { finish = resolve }),
+        runSearchFromPoint: () => { applied = true },
+    })
+    vm.runInContext(section('async function runSearch()', 'function schedulePatientsSeen('), search)
+    const pending = search.runSearch()
+    search.searchMode = 'viewport'
+    search.searchRequest++
+    finish({ lat: 51.46, lon: -0.12 })
+    await pending
+    assert.equal(applied, false, 'a stale search must not change the map')
 })().catch((error) => { console.error(error); process.exitCode = 1 })
