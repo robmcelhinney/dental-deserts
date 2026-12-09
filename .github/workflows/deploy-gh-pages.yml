@@ -71,6 +71,7 @@ jobs:
                       && mkdir -p data/cache \
                       && cp -f data/seed/postcode_lsoa.json data/cache/postcode_lsoa.json \
                       && python3 scripts/enrich_practices_lsoa.py \
+                      && python3 scripts/build_postcode_lookup_from_practices.py \
                       && python3 scripts/build_data.py \
                       && python3 -c 'import json; metrics = json.load(open("data/processed/area_metrics.json")); assert any(row["practice_count"] for row in metrics.values()), "No practices were assigned to an area"'; then
                       test -f data/processed/practices.geojson
